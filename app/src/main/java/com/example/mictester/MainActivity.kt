@@ -1,14 +1,7 @@
 package com.example.mictester
 
 import android.Manifest
-import android.content.Context
-import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
-import android.media.AudioFormat
-import android.media.AudioManager
-import android.media.AudioRecord
-import android.media.AudioTrack
-import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -33,15 +26,15 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -73,11 +66,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -94,17 +83,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.mictester.ui.theme.MicTesterTheme
-import android.os.Handler
-import android.os.Looper
-import java.io.ByteArrayOutputStream
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
@@ -136,189 +120,11 @@ class MainActivity : ComponentActivity() {
 
 enum class AppState { IDLE, RECORDING, PLAYING }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MicTesterApp(hasPermission: Boolean) {
-    val context = LocalContext.current
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-
-    var appState by remember { mutableStateOf(AppState.IDLE) }
-    var microphones by remember { mutableStateOf(listOf<AudioDeviceInfo>()) }
-    var selectedMicIndex by remember { mutableIntStateOf(-1) }
-    var recordedAudio by remember { mutableStateOf<ByteArray?>(null) }
-    var amplitude by remember { mutableFloatStateOf(0f) }
-    val waveformSamples = remember { mutableStateListOf<Float>() }
-
-    var audioRecord by remember { mutableStateOf<AudioRecord?>(null) }
-    var audioTrack by remember { mutableStateOf<AudioTrack?>(null) }
-    val isRecordingFlag = remember { AtomicBoolean(false) }
-
-    val sampleRate = 44100
-    val channelConfig = AudioFormat.CHANNEL_IN_MONO
-    val audioEncoding = AudioFormat.ENCODING_PCM_16BIT
-    val minBufSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioEncoding)
-    val bufferSize = if (minBufSize > 0) minBufSize else 4096
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-
-    fun refreshMicrophones() {
-        val devices = audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS)
-            .filter { it.isSource }
-            .toList()
-        microphones = devices
-        if (selectedMicIndex < 0 && devices.isNotEmpty()) {
-            selectedMicIndex = 0
-        }
-        if (selectedMicIndex >= devices.size) {
-            selectedMicIndex = if (devices.isNotEmpty()) 0 else -1
-        }
-    }
-
-    fun startRecording() {
-        if (!hasPermission) return
-        val selectedDevice = microphones.getOrNull(selectedMicIndex)
-
-        @Suppress("MissingPermission")
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.MIC,
-            sampleRate,
-            channelConfig,
-            audioEncoding,
-            bufferSize * 2
-        )
-
-        if (selectedDevice != null) {
-            recorder.setPreferredDevice(selectedDevice)
-        }
-
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            return
-        }
-
-        audioRecord = recorder
-        isRecordingFlag.set(true)
-        appState = AppState.RECORDING
-        waveformSamples.clear()
-
-        Thread {
-            recorder.startRecording()
-            val outputStream = ByteArrayOutputStream()
-            val buffer = ShortArray(bufferSize / 2)
-
-            while (isRecordingFlag.get()) {
-                val read = recorder.read(buffer, 0, buffer.size)
-                if (read < 0) break
-                if (read > 0) {
-                    val byteBuffer = ByteArray(read * 2)
-                    for (i in 0 until read) {
-                        byteBuffer[i * 2] = (buffer[i].toInt() and 0xFF).toByte()
-                        byteBuffer[i * 2 + 1] = (buffer[i].toInt() shr 8 and 0xFF).toByte()
-                    }
-                    outputStream.write(byteBuffer)
-
-                    var sum = 0L
-                    for (i in 0 until read) {
-                        sum += abs(buffer[i].toInt())
-                    }
-                    val avg = sum.toFloat() / read / Short.MAX_VALUE
-                    mainHandler.post {
-                        amplitude = avg
-                        waveformSamples.add(avg)
-                        if (waveformSamples.size > 300) {
-                            waveformSamples.removeAt(0)
-                        }
-                    }
-                }
-            }
-
-            try { recorder.stop() } catch (_: IllegalStateException) {}
-            recorder.release()
-            val bytes = outputStream.toByteArray()
-            mainHandler.post {
-                if (bytes.isNotEmpty()) {
-                    recordedAudio = bytes
-                }
-                audioRecord = null
-                if (appState == AppState.RECORDING) {
-                    appState = AppState.IDLE
-                    amplitude = 0f
-                }
-            }
-        }.start()
-    }
-
-    fun stopRecording() {
-        isRecordingFlag.set(false)
-        appState = AppState.IDLE
-        amplitude = 0f
-    }
-
-    fun startPlayback() {
-        val data = recordedAudio ?: return
-
-        val outChannelConfig = AudioFormat.CHANNEL_OUT_MONO
-        val outBufferSize = AudioTrack.getMinBufferSize(sampleRate, outChannelConfig, audioEncoding)
-        val frameCount = data.size / 2
-
-        val track = AudioTrack.Builder()
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setChannelMask(outChannelConfig)
-                    .setEncoding(audioEncoding)
-                    .build()
-            )
-            .setBufferSizeInBytes(outBufferSize.coerceAtLeast(data.size))
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-
-        track.write(data, 0, data.size)
-        audioTrack = track
-        appState = AppState.PLAYING
-
-        track.setNotificationMarkerPosition(frameCount)
-        track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
-            override fun onMarkerReached(t: AudioTrack?) {
-                appState = AppState.IDLE
-                val current = audioTrack
-                audioTrack = null
-                try { current?.stop() } catch (_: IllegalStateException) {}
-                current?.release()
-            }
-            override fun onPeriodicNotification(t: AudioTrack?) {}
-        })
-
-        track.play()
-    }
-
-    fun stopPlayback() {
-        val track = audioTrack
-        audioTrack = null
-        appState = AppState.IDLE
-        try { track?.stop() } catch (_: IllegalStateException) {}
-        track?.release()
-    }
-
-    DisposableEffect(Unit) {
-        refreshMicrophones()
-        val deviceCallback = object : AudioDeviceCallback() {
-            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-                refreshMicrophones()
-            }
-            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-                refreshMicrophones()
-            }
-        }
-        audioManager.registerAudioDeviceCallback(deviceCallback, mainHandler)
-        onDispose {
-            audioManager.unregisterAudioDeviceCallback(deviceCallback)
-            isRecordingFlag.set(false)
-            audioRecord?.release()
-            try { audioTrack?.stop() } catch (_: IllegalStateException) {}
-            audioTrack?.release()
-        }
-    }
-
+fun MicTesterApp(
+    hasPermission: Boolean,
+    vm: MicTesterViewModel = viewModel()
+) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
@@ -356,45 +162,48 @@ fun MicTesterApp(hasPermission: Boolean) {
             }
 
             MicrophoneSelector(
-                microphones = microphones,
-                selectedIndex = selectedMicIndex,
-                onSelected = { selectedMicIndex = it },
-                onRefresh = { refreshMicrophones() },
-                enabled = appState == AppState.IDLE
+                microphones = vm.microphones,
+                selectedIndex = vm.selectedMicIndex,
+                onSelected = { vm.selectMicrophone(it) },
+                onRefresh = { vm.refreshMicrophones() },
+                enabled = vm.appState == AppState.IDLE
             )
 
             Spacer(modifier = Modifier.height(24.dp))
 
             WaveformCard(
-                samples = waveformSamples,
-                amplitude = amplitude,
-                appState = appState
+                samples = vm.waveformSamples,
+                amplitude = vm.amplitude,
+                appState = vm.appState
             )
 
             Spacer(modifier = Modifier.height(32.dp))
 
             ControlPanel(
-                appState = appState,
-                hasRecording = recordedAudio != null,
-                onRecord = { startRecording() },
-                onStopRecording = { stopRecording() },
-                onPlay = { startPlayback() },
-                onStopPlayback = { stopPlayback() }
+                appState = vm.appState,
+                hasRecording = vm.hasRecording,
+                onRecord = { vm.startRecording() },
+                onStopRecording = { vm.stopRecording() },
+                onPlay = { vm.startPlayback() },
+                onStopPlayback = { vm.stopPlayback() }
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            StatusText(appState, recordedAudio, sampleRate)
+            StatusText(
+                appState = vm.appState,
+                durationText = vm.recordingDurationText
+            )
 
             AnimatedVisibility(
-                visible = selectedMicIndex in microphones.indices,
+                visible = vm.selectedMicIndex in vm.microphones.indices,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
-                if (selectedMicIndex in microphones.indices) {
+                if (vm.selectedMicIndex in vm.microphones.indices) {
                     Column {
                         Spacer(modifier = Modifier.height(24.dp))
-                        MicrophoneDetails(microphones[selectedMicIndex])
+                        MicrophoneDetails(vm.microphones[vm.selectedMicIndex])
                     }
                 }
             }
@@ -841,34 +650,29 @@ fun ControlPanel(
 
 @Composable
 fun RecordButton(isRecording: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    val infiniteTransition = rememberInfiniteTransition(label = "recBtn")
-    val ringScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ring"
-    )
-    val ringAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.5f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "ringAlpha"
-    )
-
-    val buttonColor by animateColorAsState(
-        targetValue = if (isRecording) MaterialTheme.colorScheme.error
-        else MaterialTheme.colorScheme.error.copy(alpha = 0.9f),
-        label = "recColor"
-    )
+    val buttonColor = MaterialTheme.colorScheme.error
 
     Box(contentAlignment = Alignment.Center) {
         if (isRecording) {
+            val infiniteTransition = rememberInfiniteTransition(label = "recBtn")
+            val ringScale by infiniteTransition.animateFloat(
+                initialValue = 1f,
+                targetValue = 1.25f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1000, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "ring"
+            )
+            val ringAlpha by infiniteTransition.animateFloat(
+                initialValue = 0.5f,
+                targetValue = 0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1000, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "ringAlpha"
+            )
             Box(
                 modifier = Modifier
                     .size(80.dp)
@@ -946,11 +750,11 @@ fun PlayButton(isPlaying: Boolean, enabled: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun StatusText(appState: AppState, recordedAudio: ByteArray?, sampleRate: Int) {
+fun StatusText(appState: AppState, durationText: String?) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             text = when (appState) {
-                AppState.IDLE -> if (recordedAudio != null) "Ready to play back" else "Select a mic and tap record"
+                AppState.IDLE -> if (durationText != null) "Ready to play back" else "Select a mic and tap record"
                 AppState.RECORDING -> "Recording..."
                 AppState.PLAYING -> "Playing back..."
             },
@@ -963,16 +767,13 @@ fun StatusText(appState: AppState, recordedAudio: ByteArray?, sampleRate: Int) {
         )
 
         AnimatedVisibility(
-            visible = recordedAudio != null,
+            visible = durationText != null,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
-            if (recordedAudio != null) {
-                val durationMs = recordedAudio.size.toLong() * 1000 / (sampleRate * 2)
-                val seconds = durationMs / 1000
-                val tenths = (durationMs % 1000) / 100
+            if (durationText != null) {
                 Text(
-                    text = "${seconds}.${tenths}s recorded",
+                    text = durationText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.padding(top = 4.dp)
