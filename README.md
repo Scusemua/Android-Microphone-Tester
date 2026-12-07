@@ -4,11 +4,11 @@
 
 # Mic Tester
 
-Android app for testing microphones. Pick a mic, record a short clip, play it back. That's it.
+Android app for testing microphones. Pick a microphone from the list of all the microphones your phone detects, record a short clip, play it back. 
 
-Works with whatever audio input your phone can see: built-in mics, Bluetooth earbuds/headsets, USB-C mics, wired headsets, etc. The device list updates on its own when you plug something in or pair a new device.
+Intended to work with whatever audio input your phone can see (e.g., built-in mics, Bluetooth earbuds/headsets, USB-C mics, wired headsets, etc.). The device list updates on its own when you plug something in or pair a new device.
 
-While you're recording, there's a waveform and a level meter so you can tell at a glance whether the mic is picking anything up. You can also see per-device info like sample rates and channel counts if you need it.
+While recording, there's a waveform and a level meter so you can quickly tell whether the mic is picking anything up. You can also see per-device info like sample rates and channel counts if you need it.
 
 ## Building
 
